@@ -1,5 +1,11 @@
 # Thay đổi hệ thống
 
+## Chỉ mục Rust cho RAG · 2026-12-02
+
+- **Mục tiêu:** Tăng tốc luồng RAG trên máy cá nhân bằng Rust ở bước có chi phí đo được.
+- **Thực hiện:** Đối chiếu xếp hạng Python và Rust, đo API trước và sau thay đổi.
+- **Kết quả:** Đã cài backend Rust và chạy lại hai ca hỏi thật trên máy.
+
 ## Cây quyết định trong chat · 2026-12-02
 
 - **Mục tiêu:** Hiển thị căn cứ quyết định khi người dùng gửi câu hỏi.

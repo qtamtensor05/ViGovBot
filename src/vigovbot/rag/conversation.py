@@ -157,8 +157,10 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
     started = time.perf_counter()
     history = validate_history(history)
     phobert = settings.get("routing_backend") == "phobert"
-    clarifier = Clarifier(retriever, clarification_scope, settings)
-    corpus = json_hash({"catalog": clarifier.catalog, "identity": getattr(retriever, "evaluation_identity", {})})
+    factory = getattr(retriever, "session_clarifier", None)
+    clarifier = (factory(clarification_scope, settings.get("procedure_aliases_path")) if callable(factory)
+                 else Clarifier(retriever, clarification_scope, settings))
+    corpus = clarifier.corpus_fingerprint
     provided_state = conversation_state is not None
     state_source = "client" if provided_state else "none"
     if conversation_state is None:
@@ -214,8 +216,10 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
         if progress and kind == "procedure":
             progress("procedure_menu", {"count": len(codes), "shown": codes[:5], "confirmation": confirmation})
         if kind == "procedure":
-            options = [dict(id=code, label=clarifier.procedure_labels(code)[-1],
-                            aliases=[code, *clarifier.procedure_labels(code)]) for code in codes[:5]]
+            options = []
+            for code in codes[:5]:
+                labels = clarifier.procedure_labels(code)
+                options.append(dict(id=code, label=labels[-1], aliases=[code, *labels]))
             title = ("Hệ thống nhận thấy bạn đang tìm kiếm thủ tục hành chính. "
                      "Có phải bạn muốn tìm hiểu một trong các thủ tục sau?" if confirmation else
                      "Bạn muốn hỏi thủ tục nào trong danh sách sau?")
@@ -424,7 +428,7 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
                 })
         selected = state.get("selected", []) if state else []
         named = clarifier.matches(question, allow_short_name=phobert)
-        discovered = [] if named else clarifier.discover(question)
+        discovered = [] if named else catalog_candidates
         target_candidates = named or discovered
         switched_procedure = bool(selected and target_candidates and set(target_candidates).isdisjoint(selected))
         if switched_procedure and len(requests) == 1 and not route.get("mixed_procedures", False):

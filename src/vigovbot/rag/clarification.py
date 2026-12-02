@@ -6,7 +6,7 @@ import hmac
 import json
 import re
 import secrets
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 import yaml
@@ -103,6 +103,23 @@ class Clarifier:
         for code, aliases in self.aliases.items():
             self.catalog[code]["aliases"] = list(aliases)
 
+    @cached_property
+    def corpus_fingerprint(self):
+        return json_hash({"catalog": self.catalog, "identity": getattr(self.retriever, "evaluation_identity", {})})
+
+    @cached_property
+    def rust_catalog(self):
+        try:
+            import wasmtime  # noqa: F401
+        except ImportError:
+            return None
+        from vigovbot.retrieval.rust_catalog import RustCatalog
+
+        # Row order supplies the original (name, code) tie-break after ranking.
+        ordered = sorted(self.catalog.items(), key=lambda row: (row[1]["name"], row[0]))
+        return RustCatalog([(code, " ".join(re.findall(r"\w+", _fold(item["name"]))))
+                            for code, item in ordered])
+
     def resolve_identity(self, query, *, allow_short_name=False):
         codes = extract_source_codes(query)
         if codes:
@@ -182,6 +199,8 @@ class Clarifier:
         words = list(dict.fromkeys(words))
         if len(words) < 2:
             return []
+        if self.rust_catalog is not None:
+            return self.rust_catalog.discover(words)
         ranked = []
         for code, item in self.catalog.items():
             name_words = re.findall(r"\w+", _fold(item["name"]))

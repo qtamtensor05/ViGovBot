@@ -1,5 +1,11 @@
 # Lịch sử thay đổi hệ thống
 
+## Chỉ mục Rust cho RAG · 2026-12-02
+
+- **Mục tiêu:** Tăng tốc nhánh làm rõ và truy xuất của RAG.
+- **Thực hiện:** Dựng chỉ mục ứng viên bằng Rust, giữ thứ tự xếp hạng và fallback Python, tái sử dụng Clarifier, dùng chỉ mục mã khi đọc metadata.
+- **Kết quả:** 24 truy vấn trên 6.191 thủ tục có cùng thứ tự mã. API khai sinh đo một lượt mỗi phiên bản giảm từ 80,361 xuống 55,115 giây; riêng sinh văn bản ở lượt sau mất 52,319 giây.
+
 ## Cây quyết định trong chat · 2026-12-02
 
 - **Mục tiêu:** Giải thích quyết định bằng số đo thực tế của router.

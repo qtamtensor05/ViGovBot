@@ -85,6 +85,14 @@ class Retriever:
         )
         self.db.execute("PRAGMA cache_size=-16384")
         self.encoder = encoder
+        from functools import lru_cache
+        from vigovbot.rag.clarification import Clarifier
+
+        # This read-only corpus lives as long as its retriever. Scope and alias
+        # configuration are part of the key; per-conversation state stays separate.
+        self.session_clarifier = lru_cache(maxsize=8)(
+            lambda scope, path: Clarifier(self, scope, {"procedure_aliases_path": path})
+        )
         self._encoder_lock = threading.Lock()
         self._db_lock = threading.Lock()
         self._procedure_names = None
@@ -356,8 +364,9 @@ class Retriever:
         with self._db_lock:
             rows = self.db.execute(
                 "SELECT json_extract(payload, '$.text_content') FROM chunks "
-                "WHERE json_extract(payload, '$.source_code') = ? "
-                "AND json_extract(payload, '$.section_type') = 'metadata_identity' LIMIT 3", (code,)
+                "WHERE json_extract(payload, '$.source_code') COLLATE NOCASE = ?1 "
+                "AND json_extract(payload, '$.source_code') = ?1 "
+                "AND json_extract(payload, '$.section_type') = 'metadata_identity' ORDER BY row_id LIMIT 3", (code,)
             ).fetchall()
         labels = []
         for (text,) in rows:
@@ -374,7 +383,8 @@ class Retriever:
             rows = self.db.execute(
                 "SELECT json_extract(payload, '$.context_prefix'), "
                 "substr(json_extract(payload, '$.text_content'), 1, 500) FROM chunks "
-                "WHERE json_extract(payload, '$.source_code') = ? "
+                "WHERE json_extract(payload, '$.source_code') COLLATE NOCASE = ?1 "
+                "AND json_extract(payload, '$.source_code') = ?1 "
                 "AND json_extract(payload, '$.section_type') = 'other'", (code,))
             return any("dieu kien thuc hien" in fold_retrieval_text((prefix or "") + (text or ""))
                        for prefix, text in rows)
@@ -383,7 +393,8 @@ class Retriever:
         with self._db_lock:
             rows = self.db.execute(
                 "SELECT substr(json_extract(payload, '$.text_content'), 1, 1500) FROM chunks "
-                "WHERE json_extract(payload, '$.source_code') = ? "
+                "WHERE json_extract(payload, '$.source_code') COLLATE NOCASE = ?1 "
+                "AND json_extract(payload, '$.source_code') = ?1 "
                 "AND json_extract(payload, '$.section_type') = 'required_documents'", (code,))
             return any("mau don" in fold_retrieval_text(text or "")
                        or "to khai" in fold_retrieval_text(text or "") for (text,) in rows)

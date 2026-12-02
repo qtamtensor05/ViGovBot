@@ -1,5 +1,11 @@
 # Trạng thái hiện tại của ViGovBot
 
+## Chỉ mục Rust cho RAG · 2026-12-02
+
+- **Mục tiêu:** Giảm độ trễ đối chiếu danh mục và dựng menu.
+- **Thực hiện:** Runtime laptop đã dùng module Rust qua Wasmtime, tái sử dụng danh mục và chỉ mục SQLite.
+- **Kết quả:** Menu hộ tịch mất 1,950 giây ở lượt đầu và 0,099 / 0,084 giây ở hai lượt kế tiếp.
+
 ## Cây quyết định trong chat · 2026-12-02
 
 - **Mục tiêu:** Cho phép quan sát routing ngay trong giao diện local.
