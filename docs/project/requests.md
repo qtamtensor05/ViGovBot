@@ -1,5 +1,11 @@
 # Thay đổi hệ thống
 
+## Cây quyết định trong chat · 2026-12-02
+
+- **Mục tiêu:** Hiển thị căn cứ quyết định khi người dùng gửi câu hỏi.
+- **Thực hiện:** Thêm cây xử lý theo từng model trên giao diện chat.
+- **Kết quả:** Đã kiểm chứng lượt hỏi về giấy tờ hộ tịch trên máy cá nhân.
+
 ## Preflight bắt buộc trước khi chạy web - 2026-11-09
 
 - **Mục tiêu:** Phát hiện dependency và artifact bắt buộc bị thiếu trước khi mở web, nhưng không bắt buộc mọi model tùy chọn phải sẵn sàng.

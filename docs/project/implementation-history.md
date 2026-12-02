@@ -1,5 +1,11 @@
 # Lịch sử thay đổi hệ thống
 
+## Cây quyết định trong chat · 2026-12-02
+
+- **Mục tiêu:** Giải thích quyết định bằng số đo thực tế của router.
+- **Thực hiện:** Bổ sung sự kiện streaming tùy chọn, trình bày xác suất từng nhãn và ngưỡng của checkpoint.
+- **Kết quả:** 70 kiểm thử giao diện, routing và server đạt. API local ghi nhận điểm thành phần hồ sơ 0,8568 với ngưỡng 0,4.
+
 ## Preflight web và model tùy chọn - 2026-11-09
 
 - **Mục tiêu:** Chặn web sớm khi thiếu runtime bắt buộc nhưng vẫn cho mở giao diện khi model sinh tùy chọn chưa sẵn sàng.

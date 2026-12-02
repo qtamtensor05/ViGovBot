@@ -429,6 +429,9 @@ class ChatApplication:
                             {**settings, "routing_early_exit": True} if emit_token else settings,
                             history=clean_histories[model_id],
                             answer_fn=rag_answer_fn,
+                            **({"progress": lambda stage, detail: event_callback({
+                                "type": "progress", "model_id": model_id, "stage": stage, "detail": detail
+                            })} if event_callback and payload.get("decision_steps") is True else {}),
                             **({"router_fn": answerer_for("ollama"),
                                 "conversation_state": conversation_states.get(model_id),
                                 "selection": selections.get(model_id)}

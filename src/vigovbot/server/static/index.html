@@ -20,7 +20,8 @@
     form{padding:12px;display:grid;grid-template-columns:1fr auto;gap:10px}textarea{resize:none;border:1px solid #b9cec5;border-radius:11px;padding:11px;font:inherit;min-height:50px;max-height:150px}
     button{border:0;border-radius:11px;padding:0 22px;background:var(--brand);color:#fff;font-weight:700;cursor:pointer}button:disabled{opacity:.55;cursor:wait}
     @media(max-width:600px){main{padding:10px 0}.msg{max-width:94%}form{grid-template-columns:1fr}button{height:44px}}
-</style>
+.decision-tree{margin:.5rem 0;color:var(--ink);font-size:.92rem}.decision-tree summary{cursor:pointer;font-weight:600}.decision-tree ol{margin:.4rem 0;padding-left:1.7rem}.decision-tree li{padding:.2rem 0}.decision-tree details{margin:.25rem 0;color:var(--muted)}.decision-tree ul{padding-left:1.3rem}
+  </style>
 </head>
 <body><main>
   <header><button id="new-chat" type="button">Hội thoại mới</button><h1>ViGovBot Model Lab</h1><p>So sánh Qwen Base, Qwen + RAG và Qwen đã tinh chỉnh QLoRA</p></header>
@@ -43,15 +44,56 @@ function statusPanel(data){const value=answerStatus(data);if(!value)return null;
 function historyAnswer(data){if(data.conversation_state)return data.answer;return data.routing_diagnostics?.fallback_reason?'Chưa có câu trả lời cho lượt này do lỗi xử lý của hệ thống; câu hỏi người dùng vẫn chưa được giải đáp.':data.answer}
 function contextMeta(source,index){const rank=source.faiss_rank||index+1,parts=[`Hạng ${rank}`,source.source_code&&`Mã ${source.source_code}`,source.section_type&&`Mục ${source.section_type}`,source.faiss_score!=null&&`FAISS ${Number(source.faiss_score).toFixed(4)}`];return parts.filter(Boolean).join(' · ')}
 function contextPanel(sources){const selected=(sources||[]).filter(s=>s&&s.text_content);if(!selected.length)return null;const details=document.createElement('details');details.className='contexts';details.open=true;const summary=document.createElement('summary');summary.textContent=`Top-${selected.length} context retrieval`;const list=document.createElement('div');list.className='context-list';selected.forEach((source,index)=>{const item=document.createElement('article');item.className='context';const title=document.createElement('h3');title.textContent=source.procedure_name||source.chunk_id||`Chunk ${index+1}`;const meta=document.createElement('div');meta.className='context-meta';meta.textContent=contextMeta(source,index);const content=document.createElement('pre');content.textContent=source.text_content;item.append(title,meta,content);list.append(item)});details.append(summary,list);return details}
+function decisionNode(card, label){
+  if(!card.steps)return;
+  const node=document.createElement('li');
+  node.textContent=label;
+  card.steps.append(node);
+  return node;
+}
+function showDecisionStep(card,stage,detail){
+  const percent=value=>value.toLocaleString('vi-VN',{style:'percent',maximumFractionDigits:2});
+  if(stage==='classification'){
+    const node=decisionNode(card,`Phân loại bằng ${detail.backend||'router'} · ${detail.scope} · ${detail.sections.join(', ')||'chưa chọn mục'}`);
+    for(const prediction of detail.predictions){
+      const group=document.createElement('details'),title=document.createElement('summary'),list=document.createElement('ul');
+      title.textContent='Điểm từng nhãn và quy tắc chọn';
+      for(const [head,scores] of Object.entries(prediction.probabilities||{})){
+        const entries=Object.entries(scores).sort((a,b)=>b[1]-a[1]);
+        for(const [index,[label,score]] of entries.entries()){
+          const row=document.createElement('li'),threshold=prediction.thresholds?.[label];
+          const rule=head==='sections'&&typeof threshold==='number'
+            ? `ngưỡng ${percent(threshold)} · ${score>=threshold?'đạt':'dưới ngưỡng'}`
+            : index===0?'chọn điểm cao nhất trong nhóm':'';
+          row.textContent=[label,percent(score),rule].filter(Boolean).join(' · ');
+          list.append(row);
+        }
+      }
+      group.append(title,list);node.append(group);
+    }
+  }else if(stage==='procedure_lookup'){
+    decisionNode(card,`Xác định thủ tục “${detail.procedure}” · truy vấn đối chiếu “${detail.query}”`);
+  }else if(stage==='procedure_menu'){
+    decisionNode(card,`${detail.confirmation?'Cần xác nhận':'Cần chọn thủ tục'} · ${detail.count} ứng viên · hiển thị ${detail.shown.length} mã (${detail.shown.join(', ')})`);
+  }else if(stage==='retrieval'){
+    decisionNode(card,`Bắt đầu truy xuất tài liệu · top_k cấu hình ${detail.top_k}`);
+  }else if(stage==='generation'){
+    decisionNode(card,`Gửi ${detail.contexts} đoạn bằng chứng để sinh câu trả lời`);
+  }
+}
 function beginStreamingAnswers(models){
   chat.querySelector('.empty')?.remove();const wrap=document.createElement('div');wrap.className='answers';const cards={};
-  for(const modelId of models){const el=document.createElement('article');el.className='answer';const title=document.createElement('h2');title.textContent=modelInfo[modelId]?.label||modelId;const body=document.createElement('div');body.textContent='Đang chuẩn bị…';el.append(title,body);wrap.append(el);cards[modelId]={el,body,received:false}}
+  for(const modelId of models){const el=document.createElement('article');el.className='answer';const title=document.createElement('h2');title.textContent=modelInfo[modelId]?.label||modelId;const body=document.createElement('div');body.textContent='Đang chuẩn bị…';const tree=document.createElement('details'),summary=document.createElement('summary'),steps=document.createElement('ol');
+    tree.className='decision-tree';tree.open=true;summary.textContent='Các bước xử lý';tree.append(summary,steps);
+    el.append(title,tree,body);wrap.append(el);cards[modelId]={el,body,steps,received:false};decisionNode(cards[modelId],'Gửi câu hỏi')}
   chat.append(wrap);chat.scrollTop=chat.scrollHeight;return cards;
 }
 function applyStreamEvent(event,cards,question){
+  if(event.type==='progress'&&cards[event.model_id])showDecisionStep(cards[event.model_id],event.stage,event.detail);
+  if(event.type==='model_start'&&cards[event.model_id])decisionNode(cards[event.model_id],'Máy chủ bắt đầu xử lý');
   if(event.type==='model_start'&&cards[event.model_id]&&!cards[event.model_id].received)cards[event.model_id].body.textContent='Đang xử lý…';
   if(event.type==='token'&&cards[event.model_id]){const card=cards[event.model_id];if(!card.received){card.body.textContent='';card.received=true}card.body.textContent+=event.text;chat.scrollTop=chat.scrollHeight}
-  if(event.type!=='model_result')return;const data=event.result,card=cards[data.model_id];if(!card)return;if(data.error)card.body.textContent='Lỗi: '+data.error;else setMarkdown(card.body,data.answer);
+  if(event.type!=='model_result')return;const data=event.result,card=cards[data.model_id];if(!card)return;decisionNode(card,data.error?'Xử lý gặp lỗi':(routingStatus(data.routing_diagnostics).split(' · ')[0]||'Hoàn tất xử lý'));if(data.error)card.body.textContent='Lỗi: '+data.error;else setMarkdown(card.body,data.answer);
   if(!data.error){const status=statusPanel(data);if(status)card.el.append(status);const contexts=contextPanel(data.sources);if(contexts)card.el.append(contexts);const sources=(data.sources||[]).map(s=>s.source_code||s.source_file).filter(Boolean),meta=document.createElement('div');meta.className='meta';meta.textContent=[data.latency_s!=null?`${data.latency_s.toFixed(1)} giây`:'',routingStatus(data.routing_diagnostics),sources.length?`Nguồn: ${[...new Set(sources)].join(', ')}`:''].filter(Boolean).join(' · ');card.el.append(meta);retrievalContexts[data.model_id]=data.retrieval_context||null;clarificationContexts[data.model_id]=data.clarification_context||null;conversationStates[data.model_id]=data.conversation_state||null;histories[data.model_id].push({role:'user',content:question},{role:'assistant',content:historyAnswer(data)})}
 }
 async function readEvents(response,onEvent){const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';while(true){const {value,done}=await reader.read();buffer+=decoder.decode(value||new Uint8Array(),{stream:!done});const lines=buffer.split('\n');buffer=lines.pop();for(const line of lines)if(line.trim())onEvent(JSON.parse(line));if(done)break}if(buffer.trim())onEvent(JSON.parse(buffer))}
@@ -76,7 +118,7 @@ async function submitQuestion(question,models){
   if(button.disabled||!question)return;if(!models.length){add('Hãy chọn ít nhất một model.','bot');return}
   add(question,'user');input.value='';button.disabled=true;button.textContent='Đang sinh…';const cards=beginStreamingAnswers(models);
   try{const selectedHistories=Object.fromEntries(models.map(id=>[id,histories[id]]));
-    const res=await fetch('/api/chat/stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question,models,histories:selectedHistories,
+    const res=await fetch('/api/chat/stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question,models,decision_steps:true,histories:selectedHistories,
       conversation_states:Object.fromEntries(models.map(id=>[id,conversationStates[id]])),
       clarification_contexts:Object.fromEntries(models.map(id=>[id,clarificationContexts[id]])),retrieval_contexts:Object.fromEntries(models.map(id=>[id,retrievalContexts[id]]))})});
     if(!res.ok){const data=await res.json();throw new Error(data.error||'Yêu cầu thất bại')}

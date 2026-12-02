@@ -153,7 +153,7 @@ def procedure_from_user_history(history, clarifier, *, allow_short_name=False):
 
 
 def answer_conversation(question, retriever, tokenizer, settings, history=None, *, answer_fn,
-                        router_fn, conversation_state=None, selection=None, clarification_scope="", **_):
+                        router_fn, conversation_state=None, selection=None, clarification_scope="", progress=None, **_):
     started = time.perf_counter()
     history = validate_history(history)
     phobert = settings.get("routing_backend") == "phobert"
@@ -211,6 +211,8 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
 
     def menu_result(kind, index, codes, *, prefix="", confirmation=False):
         request = requests[index]
+        if progress and kind == "procedure":
+            progress("procedure_menu", {"count": len(codes), "shown": codes[:5], "confirmation": confirmation})
         if kind == "procedure":
             options = [dict(id=code, label=clarifier.procedure_labels(code)[-1],
                             aliases=[code, *clarifier.procedure_labels(code)]) for code in codes[:5]]
@@ -375,6 +377,11 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
                 })
         else:
             route, trace = classify(question, history, router_state, tokenizer, settings, router_fn)
+        if progress:
+            progress("classification", {"backend": trace.get("backend"), "scope": route["scope"],
+                     "sections": route["sections"], "predictions": [
+                         {key: prediction.get(key) for key in ("probabilities", "thresholds")}
+                         for prediction in trace.get("predictions", [])]})
         catalog_candidates = clarifier.discover(question)
         if route["scope"] == "OUT_OF_SCOPE" and catalog_candidates:
             explicit_sections = explicit_section_intents(question)
@@ -495,6 +502,8 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
             request["missing"] = True
             continue
         # Preserve plural discovery of named variants, even if the generic name is exact.
+        if progress:
+            progress("procedure_lookup", {"query": request["query"], "procedure": request["procedure"]})
         discovery = clarifier.inspect(request["query"])
         if discovery and discovery["kind"] == "procedure":
             codes = discovery["codes"]
@@ -549,6 +558,8 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
             result["retrieval_s"] = time.perf_counter()-retrieval_started
             return menu_result("section", index, [])
 
+    if progress:
+        progress("retrieval", {"top_k": settings["top_k"]})
     hits, queries, ranked_requests = [], [], []
     for index, request in enumerate(requests):
         code = request.get("code")
@@ -642,6 +653,8 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
     if not used:
         result.update(action="abstain", evidence_status="missing")
         return finish("Tài liệu hiện có chưa cung cấp đủ thông tin để trả lời nội dung bạn hỏi.", "no_context")
+    if progress:
+        progress("generation", {"contexts": len(used)})
     (answer, raw, elapsed, action, evidence, diagnostics, citations, _, status) = generate_answer(
         messages, used, tokenizer, settings, answer_fn, True, True)
     answer, identity_repairs = enforce_procedure_identity(answer, used)

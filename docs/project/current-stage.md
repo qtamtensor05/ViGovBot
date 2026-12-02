@@ -1,5 +1,11 @@
 # Trạng thái hiện tại của ViGovBot
 
+## Cây quyết định trong chat · 2026-12-02
+
+- **Mục tiêu:** Cho phép quan sát routing ngay trong giao diện local.
+- **Thực hiện:** Web nhận sự kiện phân loại, đối chiếu thủ tục và các bước RAG theo nhánh đã chạy.
+- **Kết quả:** Ca hỏi hộ tịch hiển thị 8 ứng viên và quyết định yêu cầu chọn thủ tục.
+
 > Cập nhật: 2026-11-09. Mốc nghiên cứu/demo hiện tại đã được đóng.
 > Báo cáo tổng kết và ranh giới bằng chứng nằm tại
 > [báo cáo kết thúc nghiên cứu/demo](../reports/bao-cao-ket-thuc-nghien-cuu-demo.md).
