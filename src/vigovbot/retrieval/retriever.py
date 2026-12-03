@@ -3,6 +3,7 @@ import json
 import re
 import sqlite3
 import threading
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 from vigovbot.taxonomy import LEGACY_SECTION_FALLBACK, legacy_section_matches
@@ -85,14 +86,6 @@ class Retriever:
         )
         self.db.execute("PRAGMA cache_size=-16384")
         self.encoder = encoder
-        from functools import lru_cache
-        from vigovbot.rag.clarification import Clarifier
-
-        # This read-only corpus lives as long as its retriever. Scope and alias
-        # configuration are part of the key; per-conversation state stays separate.
-        self.session_clarifier = lru_cache(maxsize=8)(
-            lambda scope, path: Clarifier(self, scope, {"procedure_aliases_path": path})
-        )
         self._encoder_lock = threading.Lock()
         self._db_lock = threading.Lock()
         self._procedure_names = None
@@ -104,6 +97,20 @@ class Retriever:
         if count != self.index.ntotal or self.index.d != 1024 or self.index.metric_type != faiss.METRIC_INNER_PRODUCT:
             self.db.close()
             raise ValueError("SQLite và FAISS không khớp hoặc sai loại chỉ mục")
+
+    @cached_property
+    def _session_clarifier_cache(self):
+        from vigovbot.rag.clarification import Clarifier
+
+        return lru_cache(maxsize=8)(
+            lambda scope, path, content: Clarifier(
+                self, scope, {"procedure_aliases_path": path}, alias_content=content)
+        )
+
+    def session_clarifier(self, scope, path):
+        # Key and parse the same snapshot, even when aliases are edited in place.
+        content = Path(path).read_bytes() if path else None
+        return self._session_clarifier_cache(scope, path, content)
 
     def search(self, question, top_k=5, *, section_types=None):
         import faiss

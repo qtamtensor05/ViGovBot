@@ -60,12 +60,16 @@ def selection_index(text):
     return int(match[1]) if match else None
 
 
-@lru_cache(maxsize=8)
 def load_procedure_aliases(path):
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"Missing procedure aliases: {path}")
-    value = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+    return _parse_procedure_aliases(path.read_bytes())
+
+
+@lru_cache(maxsize=8)
+def _parse_procedure_aliases(content):
+    value = yaml.safe_load(content.decode("utf-8-sig"))
     if not isinstance(value, dict) or value.get("version") != 1 or not isinstance(value.get("procedures"), dict):
         raise ValueError("Procedure aliases require version 1 and a procedures mapping")
     aliases, owners = {}, {}
@@ -86,7 +90,7 @@ def load_procedure_aliases(path):
 
 
 class Clarifier:
-    def __init__(self, retriever, scope="", settings=None):
+    def __init__(self, retriever, scope="", settings=None, *, alias_content=None):
         self.retriever = retriever
         # Alias enrichment is request-local: never mutate the retriever's cached
         # catalog because another session/configuration can use another alias set.
@@ -96,7 +100,8 @@ class Clarifier:
         }
         self.scope = scope
         path = (settings or {}).get("procedure_aliases_path")
-        self.aliases = load_procedure_aliases(str(path)) if path else {}
+        self.aliases = (_parse_procedure_aliases(alias_content) if alias_content is not None
+                        else load_procedure_aliases(str(path)) if path else {})
         unknown = set(self.aliases) - set(self.catalog)
         if unknown:
             raise ValueError(f"Procedure aliases reference unknown codes: {sorted(unknown)}")
@@ -110,15 +115,16 @@ class Clarifier:
     @cached_property
     def rust_catalog(self):
         try:
-            import wasmtime  # noqa: F401
-        except ImportError:
-            return None
-        from vigovbot.retrieval.rust_catalog import RustCatalog
+            from vigovbot.retrieval.rust_catalog import RustCatalog
 
-        # Row order supplies the original (name, code) tie-break after ranking.
-        ordered = sorted(self.catalog.items(), key=lambda row: (row[1]["name"], row[0]))
-        return RustCatalog([(code, " ".join(re.findall(r"\w+", _fold(item["name"]))))
-                            for code, item in ordered])
+            # Row order supplies the original (name, code) tie-break after ranking.
+            ordered = sorted(self.catalog.items(), key=lambda row: (row[1]["name"], row[0]))
+            return RustCatalog([(code, " ".join(re.findall(r"\w+", _fold(item["name"]))))
+                                for code, item in ordered])
+        except Exception:
+            # Acceleration is optional, including runtime and packaged-module failures.
+            # Cache the fallback so this immutable clarifier does not retry each query.
+            return None
 
     def resolve_identity(self, query, *, allow_short_name=False):
         codes = extract_source_codes(query)
@@ -216,7 +222,7 @@ class Clarifier:
             # land procedures containing distant "thành lập doanh nghiệp"/"trường hợp".
             ordered = all(a <= b for a, b in zip(positions, positions[1:]))
             span = max(positions) - min(positions)
-            phrase = " ".join(words) in " ".join(name_words)
+            phrase = _contains_phrase(" ".join(name_words), " ".join(words))
             inverse = words[:2] == ["thanh", "lap"] and "giai the" in " ".join(name_words[:4])
             ranked.append(((inverse, not phrase, not ordered, span, min(positions), len(name_words), item["name"], code), code))
         return [code for _, code in sorted(ranked)]

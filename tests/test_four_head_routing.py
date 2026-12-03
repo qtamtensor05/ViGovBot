@@ -1,6 +1,9 @@
 """Four-head contract and conversation regressions without a running model."""
 import copy
 import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -144,15 +147,47 @@ class FourHeadTests(unittest.TestCase):
             dict(procedure=ambiguous, query=ambiguous, sections=[])]))
         self.assertEqual(first["menu"]["kind"], "procedure")
         chosen = next(option for option in first["menu"]["options"] if option["id"] == "1.000055")
+        self.router.reset_mock()
         second = self.ask("1. " + chosen["label"])
         self.assertEqual(second["menu"]["kind"], "section")
         submission = next(index for index, option in enumerate(second["menu"]["options"], 1)
                           if option["id"] == "SUBMISSION_METHOD")
         result = self.ask(str(submission))
 
+        self.router.assert_not_called()
+        self.assertEqual(result["state_transition"]["type"], "section_selection")
         self.assertEqual(result["retrieval_strategy"], "procedure_direct")
         self.assertEqual({hit["source_code"] for hit in result["retrieved"]}, {"1.000055"})
         self.assertEqual(result["conversation_state"]["selected"], ["1.000055"])
+
+    def test_alias_edit_reloads_cached_clarifier_and_rejects_old_state(self):
+        from vigovbot.rag.clarification import Clarifier
+
+        root = Path("outputs/tmp")
+        root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=root) as directory:
+            path = Path(directory) / "aliases.yaml"
+            path.write_text('version: 1\nprocedures:\n  "1.000001": ["alias old"]\n', encoding="utf-8")
+            self.settings["procedure_aliases_path"] = str(path)
+            self.assertEqual(Clarifier(self.retriever, settings=self.settings).matches("alias old"), ["1.000001"])
+            original = self.retriever.session_clarifier("", str(path))
+            first = self.ask("alias old", route("Cấp hộ chiếu"))
+            self.assertEqual(first["menu"]["kind"], "section")
+            self.assertIs(original, self.retriever.session_clarifier("", str(path)))
+            stat = path.stat()
+            path.write_text('version: 1\nprocedures:\n  "1.000001": ["alias new"]\n', encoding="utf-8")
+            os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            updated = self.retriever.session_clarifier("", str(path))
+            self.assertIsNot(original, updated)
+            self.assertNotEqual(original.corpus_fingerprint, updated.corpus_fingerprint)
+            self.assertEqual(updated.matches("alias old"), [])
+            self.assertEqual(updated.matches("alias new"), ["1.000001"])
+            direct = Clarifier(self.retriever, settings=self.settings)
+            self.assertEqual(direct.matches("alias new"), ["1.000001"])
+            self.assertEqual(direct.matches("alias old"), [])
+            result = self.ask("1")
+            self.assertFalse(result["state_validation"]["accepted"])
+            self.assertEqual(result["decision_reason"], "expired_selection")
 
     def test_resolved_procedure_guard_drops_cross_procedure_evidence(self):
         requests = [{"code": "1.000055"}]

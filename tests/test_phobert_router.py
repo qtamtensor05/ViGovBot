@@ -237,7 +237,7 @@ class PhoBERTConversationTests(unittest.TestCase):
         result = self.ask("Đăng ký kết hôn", [prediction(scope="OUT_OF_SCOPE")])
         self.assertEqual(result["classification"]["scope"], "IN_SCOPE")
         self.assertEqual(result["classification"]["sections"], [])
-        self.assertEqual(result["menu"]["kind"], "section")
+        self.assertIsNone(result["menu"])
         self.assertEqual(result["raw_routing"]["adapter_decisions"], [{
             "type": "catalog_scope_arbitration",
             "outcome": "catalog_identity_overrode_out_of_scope",
@@ -273,7 +273,7 @@ class PhoBERTConversationTests(unittest.TestCase):
         result = self.ask("1", [])
         self.model.predict.assert_not_called()
         self.assertEqual(result["classification"]["scope"], "IN_SCOPE")
-        self.assertEqual(result["menu"]["kind"], "section")
+        self.assertIsNone(result["menu"])
 
     def test_curated_alias_is_the_only_direct_high_confidence_scope_override(self):
         add_procedure(self.retriever, "1.115978", "Đổi, cấp lại Giấy phép lái xe")
@@ -284,7 +284,7 @@ class PhoBERTConversationTests(unittest.TestCase):
             self.settings["procedure_aliases_path"] = alias_file
             result = self.ask("đổi bằng lái xe máy", [prediction(scope="OUT_OF_SCOPE", p_out=.99)])
         self.assertEqual(result["classification"]["scope"], "IN_SCOPE")
-        self.assertEqual(result["menu"]["kind"], "section")
+        self.assertIsNone(result["menu"])
         self.assertEqual(result["conversation_state"]["selected"], ["1.115978"])
         self.assertEqual(result["raw_routing"]["adapter_decisions"][0]["outcome"],
                          "curated_alias_overrode_out_of_scope")
@@ -314,15 +314,37 @@ class PhoBERTConversationTests(unittest.TestCase):
         self.assertEqual(result["action"], "abstain")
         self.assertEqual(result["retrieved"], [])
 
-    def test_empty_sections_create_text_menu_and_number_skips_model(self):
-        result = self.ask("Đăng ký kết hôn", [prediction()])
-        self.assertEqual(result["menu"]["kind"], "section")
-        number = next(i for i, o in enumerate(result["menu"]["options"], 1) if o["id"] == "FEE")
-        self.model.reset_mock()
-        result = self.ask(str(number), [])
-        self.model.predict.assert_not_called()
-        self.assertEqual(result["routing_backend"], "clarification")
-        self.assertEqual({h["section_type"] for h in result["retrieved"]}, {"submission_deadline_fee"})
+    def test_empty_sections_answer_without_forcing_a_section_menu(self):
+        for question in ("Đăng ký kết hôn", "Xin chào tôi muốn đăng kí kết hôn"):
+            with self.subTest(question=question):
+                self.history, self.state = [], None
+                result = self.ask(question, [prediction()])
+                self.assertEqual(result["actual_route"], "rag_search")
+                self.assertIsNone(result["menu"])
+                self.assertEqual(result["classification"]["sections"], [])
+                self.assertEqual({h["source_code"] for h in result["retrieved"]}, {"1.000894"})
+                self.assertGreater(len({h["section_type"] for h in result["retrieved"]}), 1)
+                prompt = self.answer.call_args.args[0][-1]["content"]
+                self.assertIn(question, prompt)
+                self.assertNotIn("Chỉ trình bày mục được hỏi", prompt)
+
+    def test_general_information_follow_up_is_not_limited_to_identity_metadata(self):
+        self.ask("Tôi muốn đăng kí kết hôn", [prediction()])
+        result = self.ask("thông tin chung", [prediction(flow="NEW")])
+        self.assertEqual(result["actual_route"], "rag_search")
+        self.assertEqual(result["classification"]["sections"], ["GENERAL_INFORMATION"])
+        self.assertEqual({h["source_code"] for h in result["retrieved"]}, {"1.000894"})
+        self.assertIn("required_documents", {h["section_type"] for h in result["retrieved"]})
+        self.assertFalse(result["retrieval_filters"][0]["strict_sections"])
+
+    def test_unlabelled_candidates_cover_sections_without_losing_best_hit(self):
+        from vigovbot.rag.conversation import _diverse_section_hits
+        hits = [dict(chunk_id=str(i), section_type=section) for i, section in enumerate(
+            ["submission_method"] * 5 + ["required_documents", "procedure_step"])]
+        selected = _diverse_section_hits(hits, 5)
+        self.assertEqual([h["chunk_id"] for h in selected], ["0", "5", "6", "1", "2"])
+        self.assertEqual(_diverse_section_hits([], 5), [])
+        self.assertEqual(_diverse_section_hits(hits, 1), hits[:1])
 
     def test_specific_question_without_section_searches_all_exact_procedure_chunks(self):
         result = self.ask("Đối tượng thực hiện của thủ tục đăng ký kết hôn là gì?", [prediction()])
@@ -376,12 +398,12 @@ class PhoBERTConversationTests(unittest.TestCase):
         result = self.ask("Cấp, cấp đổi, cấp lại thẻ căn cước", [
             prediction(["DOSSIER"], flow="FOLLOW_UP")
         ])
-        self.assertEqual(result["action"], "clarify")
-        self.assertEqual(result["menu"]["kind"], "section")
+        self.assertEqual(result["actual_route"], "rag_search")
+        self.assertIsNone(result["menu"])
         self.assertEqual(result["conversation_state"]["selected"], ["1.116405"])
         self.assertEqual(self.model.predict.call_args.args[1:], ("", "Cấp, cấp đổi, cấp lại thẻ căn cước"))
 
-    def test_phobert_procedure_menu_selection_advances_to_section_menu(self):
+    def test_phobert_procedure_menu_selection_answers_without_extra_section_menu(self):
         add_procedure(self.retriever, "2.000066", "Cấp lại chứng chỉ kiểm định viên",
                       sections=("required_documents", "legal_basis"))
         add_procedure(self.retriever, "1.000187", "Cấp lại chứng chỉ kiểm định viên trong trường hợp hết hạn",
@@ -394,13 +416,13 @@ class PhoBERTConversationTests(unittest.TestCase):
         self.assertEqual(result["menu"]["kind"], "procedure")
         self.assertEqual(self.answer.call_count, 1)
 
-        # Selecting option 1 from procedure menu must present section menu, not prematurely answer
+        # Once identity is resolved, no additional field selection is required.
         result = self.ask("1", [])
-        self.assertEqual(result["action"], "clarify")
-        self.assertEqual(result["menu"]["kind"], "section")
-        self.assertIn("Bạn muốn xem mục nào của thủ tục", result["prediction"])
+        self.assertEqual(result["action"], "answer")
+        self.assertIsNone(result["menu"])
+        self.assertEqual({h["source_code"] for h in result["retrieved"]}, {"2.000066"})
         self.assertEqual(result["conversation_state"]["selected"], ["2.000066"])
-        self.assertEqual(self.answer.call_count, 1)
+        self.assertEqual(self.answer.call_count, 2)
 
     def test_unverified_follow_up_and_multiple_procedures_ask_for_clarification(self):
         result = self.ask("Còn lệ phí?", [prediction(["FEE"], flow="FOLLOW_UP")])

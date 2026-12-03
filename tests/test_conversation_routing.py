@@ -113,48 +113,28 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("Các sở ban xét duyệt báo cáo", result[0])
         self.assertEqual(result[5]["coverage_fallback"], "grounded_fragment_append")
 
-    def test_submission_heading_only_is_replaced_by_grounded_table(self):
-        draft = json.dumps(dict(
-            answer="Hình thức nộp", action="answer", evidence_status="sufficient",
-        ))
+    def test_incidental_submission_table_does_not_replace_model_response(self):
         used = [{
-            "chunk_id": "submission-table",
-            "section_type": "submission_deadline_fee",
-            "included_text": (
-                "[Mục: CÁCH THỨC THỰC HIỆN]\n\n"
-                "|Hình thức nộp|Thời hạn giải quyết|Phí, lệ phí|\n"
-                "|---|---|---|\n"
-                "|Trực tuyến|1 ngày|Miễn phí|\n"
-                "|Qua bưu điện|1 ngày|Miễn phí|\n"
-                "|Trực tiếp|1 ngày|Miễn phí|"
-            ),
+            "chunk_id": "submission-table", "section_type": "submission_deadline_fee",
+            "included_text": "|Hình thức nộp|Thời hạn|\n|---|---|\n|Trực tuyến|1 ngày|",
         }]
-
-        result = generate_answer(
-            [{"role": "system", "content": "system"},
-             {"role": "user", "content": "Cách thực hiện?"}],
-            used, Tokenizer(), self.settings,
-            lambda *_: (draft, {"done_reason": "stop"}, .1), True, True,
-        )
-
-        self.assertIn("|Trực tuyến|1 ngày|Miễn phí|", result[0])
-        self.assertIn("|Qua bưu điện|1 ngày|Miễn phí|", result[0])
-        self.assertIn("|Trực tiếp|1 ngày|Miễn phí|", result[0])
-        self.assertEqual(result[5]["submission_table_fallback"],
-                         ["Trực tuyến", "Qua bưu điện", "Trực tiếp"])
-
-    def test_specific_submission_method_answer_is_not_expanded_to_every_row(self):
-        answer = "Nộp trực tiếp tại Trung tâm Phục vụ hành chính công."
-        used = [{
-            "section_type": "submission_deadline_fee",
-            "included_text": (
-                "|Hình thức nộp|Thời hạn giải quyết|\n|---|---|\n"
-                "|Trực tuyến|1 ngày|\n|Trực tiếp|1 ngày|"
-            ),
-        }]
-
-        from vigovbot.rag.response import _submission_table_fallback
-        self.assertEqual(_submission_table_fallback(answer, used), (answer, []))
+        cases = [
+            ("Chào bạn, mình sẽ hướng dẫn chuẩn bị hồ sơ theo tài liệu.", "answer", "sufficient"),
+            ("Tài liệu chưa đủ để xác định trường hợp của bạn.", "abstain", "missing"),
+            ("Bạn đang hỏi trường hợp nào?", "clarify", "ambiguous"),
+            ("Có hướng dẫn hồ sơ nhưng chưa có điều kiện áp dụng.", "partial", "partial"),
+        ]
+        for answer, action, evidence in cases:
+            with self.subTest(action=action):
+                draft = json.dumps(dict(answer=answer, action=action, evidence_status=evidence))
+                result = generate_answer(
+                    [{"role": "system", "content": "system"},
+                     {"role": "user", "content": "Xin chào tôi muốn đăng kí kết hôn"}],
+                    used, Tokenizer(), self.settings,
+                    lambda *_: (draft, {"done_reason": "stop"}, .1), True, True,
+                )
+                self.assertEqual((result[0], result[3], result[4]), (answer, action, evidence))
+                self.assertNotIn("submission_table_fallback", result[5])
 
     def test_length_finish_retries_with_bounded_summary(self):
         calls = []
@@ -190,6 +170,32 @@ class RoutingTests(unittest.TestCase):
                 [], Tokenizer(), self.settings, lambda *_: next(responses), True, True)
         self.assertEqual(caught.exception.diagnostics["attempts"], 2)
         self.assertEqual(caught.exception.diagnostics["summary_finish_reason"], "length")
+
+    def test_repeated_length_returns_complete_prefix_as_partial_not_raw_json(self):
+        responses = iter([
+            ('{"answer":"Bản nháp bị cắt', {"done_reason": "length"}, .1),
+            ('{"answer":"Luật A được áp dụng.\\nNghị định B chưa vi', {"done_reason": "length"}, .2),
+        ])
+        result = generate_answer(
+            [{"role": "system", "content": "system"}, {"role": "user", "content": "Căn cứ?"}],
+            [{"chunk_id": "law", "included_text": "Luật A được áp dụng."}],
+            Tokenizer(), self.settings, lambda *_: next(responses), True, True,
+        )
+        self.assertIn("Luật A được áp dụng.", result[0])
+        self.assertNotIn("Nghị định B", result[0])
+        self.assertNotIn('{"answer"', result[0])
+        self.assertIn("chưa đầy đủ", result[0])
+        self.assertEqual(result[3:5], ("partial", "partial"))
+        self.assertEqual(result[5]["output_contract"], "truncated_answer_prefix")
+
+    def test_truncated_envelope_only_reads_top_level_answer_and_handles_escape_cutoff(self):
+        from vigovbot.rag.response import _completed_answer_prefix
+        self.assertEqual(_completed_answer_prefix(
+            '{"action":"answer","answer":"Văn bản A có hiệu lực.\\nĐoạn sau \\u12'),
+            "Văn bản A có hiệu lực.")
+        self.assertEqual(_completed_answer_prefix('{"answer":"Chưa xong'), "")
+        self.assertEqual(_completed_answer_prefix('không phải JSON'), "")
+        self.assertEqual(_completed_answer_prefix('{"metadata":{"answer":"Không dùng."},"broken'), "")
 
     def test_final_json_repair_rejects_length_instead_of_returning_partial_answer(self):
         truncated = '{"answer":"Nội dung bị cắt'

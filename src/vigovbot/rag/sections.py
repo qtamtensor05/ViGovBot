@@ -7,7 +7,7 @@ from vigovbot.utils.text import fold_vietnamese
 
 SECTION_INTENTS = {
     "OVERVIEW": ("Tổng quan thủ tục", ()),
-    "GENERAL_INFORMATION": ("Thông tin chung", ("metadata_identity",)),
+    "GENERAL_INFORMATION": ("Thông tin chung", ()),
     "DOSSIER": ("Hồ sơ, giấy tờ", ("required_documents",)),
     "FORM": ("Mẫu đơn, tờ khai", ("required_documents",)),
     "PROCEDURE": ("Trình tự thực hiện", ("procedure_step",)),
@@ -74,7 +74,7 @@ def available_sections(corpus_sections, *, eligibility=False, forms=False):
     return [s for s, (_, types) in SECTION_INTENTS.items()
             if s != "OVERVIEW" and (s != "ELIGIBILITY" or eligibility)
             and (s != "FORM" or forms)
-            and (set(types) & corpus_sections or any(
+            and ((s == "GENERAL_INFORMATION" and corpus_sections) or set(types) & corpus_sections or any(
                 LEGACY_SECTION_FALLBACK.get(t) in corpus_sections
                 or (t in LEGACY_SECTION_FALLBACK and LEGACY_SECTION_FALLBACK[t] is None and corpus_sections)
                 for t in types))] + ["OVERVIEW"]

@@ -63,7 +63,7 @@ pub extern "C" fn search() -> usize {
                     && tokens[..tokens.len().min(4)].join(" ").contains("giai the");
                 ranked.push((
                     inverse,
-                    !name.contains(phrase),
+                    !tokens.windows(words.len()).any(|window| window == words.as_slice()),
                     !pos.windows(2).all(|w| w[0] <= w[1]),
                     hi - lo,
                     lo,
