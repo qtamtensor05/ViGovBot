@@ -426,7 +426,7 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
                 and not route.get("mixed_procedures", False)):
             predicted_sections = list(requests[0]["sections"])
             requests[0]["sections"] = explicit_sections
-            requests[0]["query"] = ", ".join(SECTION_INTENTS[s][0] for s in explicit_sections)
+            requests[0]["query"] = question
             route = {**route, "sections": explicit_sections, "query": requests[0]["query"],
                      "requests": copy.deepcopy(requests)}
             if predicted_sections != explicit_sections:
@@ -526,11 +526,7 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
         if not codes:
             codes = clarifier.discover(request["query"])
         if not codes:
-            hits = retriever.search(request["query"], settings["top_k"])
-            discovery = clarifier.inspect(request["query"], hits=hits)
-            codes = discovery["codes"] if discovery else []
-            if not codes:
-                unresolved_semantic_hits[index] = hits
+            unresolved_semantic_hits[index] = retriever.search(request["query"], settings["top_k"])
         if len(codes) > 1:
             result["retrieval_s"] = time.perf_counter()-retrieval_started
             return menu_result("procedure", index, codes)

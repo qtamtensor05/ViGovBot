@@ -739,3 +739,9 @@ Snapshot tải đủ vào volume. Smoke model thật chấm 10 cặp và trả b
 - **Mục tiêu:** Truy xuất đúng hình thức nộp khi người dùng hỏi “Cách thực hiện”, không trả lại danh sách các bước.
 - **Thực hiện:** Bổ sung từ khóa xác định “cách thực hiện”/“cách thức thực hiện” cho `SUBMISSION_METHOD`; giữ “trình tự”/“các bước” ở `PROCEDURE`; thêm guard hậu sinh đối chiếu các hàng hình thức và fallback bằng nguyên bảng evidence; thêm alias kiểm duyệt “thủ tục kết hôn”/“kết hôn” cho mã `1.000894`.
 - **Kết quả:** 154 test alias/routing/prompt/generation đạt. Câu tên rút gọn qua `/api/chat/stream` dùng `procedure_direct`, chỉ truy xuất `1.000894`/`submission_deadline_fee` và trả nguyên bảng Markdown ba hình thức cùng thời hạn 1 ngày, miễn phí.
+
+## Giữ câu hỏi và định danh thủ tục trong RAG v2 · 2026-12-05
+
+- **Mục tiêu:** Tránh gán sai thủ tục khi hỏi một mục hoặc khi mã đứng cuối câu.
+- **Thực hiện:** Giữ câu hỏi gốc khi cập nhật mục, nhận mã trước dấu chấm kết câu và dùng kết quả semantic trực tiếp khi catalog chưa xác định được thủ tục.
+- **Kết quả:** 135 kiểm thử đạt, một ca bỏ qua trong năm nhóm routing và retrieval. Các ca hồi quy kiểm tra cả chi tiết bước trong prompt và việc giữ nhánh semantic khi tên chỉ trùng một phần.

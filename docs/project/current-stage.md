@@ -89,3 +89,9 @@ công thức tái lập; chúng không chứng minh runtime hiện đang hoạt 
    [phục hồi QLoRA](../guides/qlora-model-restore.md).
 4. Chạy preflight và test phù hợp trước khi chạy model hoặc benchmark thật.
 5. Dùng các mục chưa hoàn thành trong [roadmap](roadmap.md) làm backlog.
+
+## Giữ câu hỏi và định danh thủ tục trong RAG v2 · 2026-12-05
+
+- **Mục tiêu:** Tránh gán sai thủ tục khi hỏi một mục hoặc khi mã đứng cuối câu.
+- **Thực hiện:** Giữ câu hỏi gốc khi cập nhật mục, nhận mã trước dấu chấm kết câu và dùng kết quả semantic trực tiếp khi catalog chưa xác định được thủ tục.
+- **Kết quả:** 135 kiểm thử đạt, một ca bỏ qua trong năm nhóm routing và retrieval. Các ca hồi quy kiểm tra cả chi tiết bước trong prompt và việc giữ nhánh semantic khi tên chỉ trùng một phần.

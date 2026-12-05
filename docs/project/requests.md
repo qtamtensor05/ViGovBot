@@ -581,3 +581,9 @@ Hoàn tất mã nguồn, kiểm tra hồi quy và phép đo cục bộ; chưa re
 - **Mục tiêu:** Không để câu hỏi “Cách thực hiện” ở lượt nối tiếp truy xuất nhầm các bước của “Trình tự thực hiện”.
 - **Thực hiện:** Thêm nhận diện xác định cho “cách thực hiện” và “cách thức thực hiện”, ưu tiên `SUBMISSION_METHOD`; kiểm tra hậu sinh đủ các hàng hình thức và dùng nguyên bảng evidence khi model chỉ lặp tiêu đề; thêm alias kiểm duyệt “thủ tục kết hôn”/“kết hôn” cho mã `1.000894`.
 - **Kết quả:** Hoàn tất. 154 test alias/routing/prompt/generation đạt; câu “Cách thực hiện của thủ tục kết hôn là gì” qua `/api/chat/stream` dùng `procedure_direct`, chỉ lấy mã `1.000894`/`submission_deadline_fee` và trả bảng Markdown đủ Trực tuyến/Qua bưu điện/Trực tiếp, thời hạn 1 ngày và miễn phí.
+
+## Giữ câu hỏi và định danh thủ tục trong RAG v2 · 2026-12-05
+
+- **Mục tiêu:** Tránh gán sai thủ tục khi hỏi một mục hoặc khi mã đứng cuối câu.
+- **Thực hiện:** Giữ câu hỏi gốc khi cập nhật mục, nhận mã trước dấu chấm kết câu và dùng kết quả semantic trực tiếp khi catalog chưa xác định được thủ tục.
+- **Kết quả:** 135 kiểm thử đạt, một ca bỏ qua trong năm nhóm routing và retrieval. Các ca hồi quy kiểm tra cả chi tiết bước trong prompt và việc giữ nhánh semantic khi tên chỉ trùng một phần.

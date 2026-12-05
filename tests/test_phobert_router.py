@@ -29,6 +29,13 @@ def prediction(sections=(), scope="IN_SCOPE", flow="NEW", mix=False, p_out=None)
 
 
 class PhoBERTContractTests(unittest.TestCase):
+    def test_source_codes_before_sentence_punctuation(self):
+        self.assertEqual(extract_source_codes("Mã 1.002025. Tiếp theo 1.014184-HN."),
+                         ["1.002025", "1.014184-HN"])
+        for invalid in ("1.002025.2", "1.014184-HN.2", "1.0020257", "A1.002025"):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(extract_source_codes(invalid), [])
+
     def test_metadata_rejects_missing_thresholds_wrong_labels_and_preprocessing(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "meta.json"
@@ -138,6 +145,29 @@ class PhoBERTConversationTests(unittest.TestCase):
         self.assertEqual(result["conversation_state"]["selected"], ["1.116405"])
         self.assertIn({"type": "history_identity_recovery", "outcome": "accepted",
                        "source_code": "1.116405"}, result["raw_routing"]["adapter_decisions"])
+
+    def test_follow_up_preserves_step_number_and_question(self):
+        self.ask("Hồ sơ cho mã 1.000894.", [prediction(["DOSSIER"])])
+        question = "Trong trình tự thực hiện, bước 2 cần làm gì?"
+        result = self.ask(question, [prediction(["DOSSIER"], flow="FOLLOW_UP")])
+        self.assertEqual(result["retrieval_filters"][0]["detail_constraints"], {"step_number": 2})
+        self.assertIn(question, result["retrieval_query"])
+        self.assertIn(question, self.answer.call_args.args[0][-1]["content"])
+
+    def test_generic_fee_words_do_not_select_identity_from_hits(self):
+        add_procedure(self.retriever, "1.010998", "Khai phí, lệ phí và các khoản thu khác")
+        question = "Lệ phí hỗ trợ trực tuyến cho người khiếm thị là bao nhiêu?"
+        result = self.ask(question, [prediction(["FEE"])])
+        self.assertEqual(result["retrieval_strategy"], "semantic")
+        self.assertEqual(result["retrieval_filters"], [])
+        self.assertIn(question, result["retrieval_query"])
+
+    def test_partial_name_overlap_in_hits_keeps_semantic_search(self):
+        question = "Có thể kết hôn trực tuyến khi đang ở nước ngoài không?"
+        result = self.ask(question, [prediction()])
+        self.assertTrue(result["retrieved"])
+        self.assertEqual(result["retrieval_strategy"], "semantic")
+        self.assertEqual(result["retrieval_filters"], [])
 
     def test_stateless_follow_up_recovers_unique_name_without_code(self):
         self.history = [

@@ -185,7 +185,8 @@ class PipelineTests(unittest.TestCase):
 
     def test_source_code_index_is_created_in_sqlite_cache(self):
         _, database, _ = prepare_corpus(self.source, self.root / "cache", allow_legacy=True)
-        with sqlite3.connect(database) as connection:
+        from contextlib import closing
+        with closing(sqlite3.connect(database)) as connection:
             indexes = {row[1] for row in connection.execute("PRAGMA index_list(chunks)")}
 
         self.assertIn("idx_chunks_source_code", indexes)

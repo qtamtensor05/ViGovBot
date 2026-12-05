@@ -9,7 +9,7 @@ from pathlib import Path
 from vigovbot.taxonomy import LEGACY_SECTION_FALLBACK, legacy_section_matches
 from vigovbot.utils.text import fold_vietnamese
 
-SOURCE_CODE_RE = re.compile(r"(?<![\w.])\d+\.\d{6}(?:[_-][A-Za-z0-9]+)?(?![\w.])", re.IGNORECASE)
+SOURCE_CODE_RE = re.compile(r"(?<![\w.])\d+\.\d{6}(?:[_-][A-Za-z0-9]+)?(?!\w|\.\d|-[A-Za-z0-9])", re.IGNORECASE)
 IDENTITY_LEVEL_RE = re.compile(r"\|\*\*Cấp thực hiện\*\*\|([^|\n]*)")
 # A question naming many procedures is too broad to constrain; fall back to semantic search.
 MAX_PROCEDURE_NAME_MATCHES = 8
