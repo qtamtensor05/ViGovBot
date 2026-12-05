@@ -10,8 +10,8 @@ llm:
   tokenizer: C:/Users/quangTam/Documents/ViGovBot/model/qlora_v2/runtime/tokenizer
   model: qwen-qlora-rag-sft:latest
   ollama_url: &ollama_url http://localhost:11434
-  num_ctx: 4096
-  num_predict: 768
+  num_ctx: 8192
+  num_predict: 1536
 retrieval:
   top_k: 5
   max_chunk_tokens: 1200

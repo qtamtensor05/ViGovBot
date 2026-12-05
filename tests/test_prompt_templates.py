@@ -36,10 +36,9 @@ class PromptPresentationTests(unittest.TestCase):
     def test_documents_and_fee_deadline_use_separate_items(self):
         prompt = self.system_prompt("Hồ sơ gồm giấy tờ gì, lệ phí và thời hạn bao lâu?")
 
-        self.assertIn("nguồn là bảng thì dựng lại bảng", prompt)
-        self.assertIn("nguồn là danh sách thì trình bày mỗi thành phần thành một mục riêng", prompt)
-        self.assertIn("dựng lại bảng với đủ các cột có dữ liệu", prompt)
-        self.assertIn("không chỉ nêu tên giấy tờ", prompt)
+        self.assertIn("chọn bảng hoặc danh sách dễ đọc", prompt)
+        self.assertIn("số lượng (gồm loại bản)", prompt)
+        self.assertIn("không chép toàn bộ danh mục", prompt)
         self.assertIn("phí, lệ phí hoặc thời hạn", prompt)
         self.assertIn("từng loại thông tin thành một mục riêng", prompt)
 
@@ -55,13 +54,25 @@ class PromptPresentationTests(unittest.TestCase):
 
         self.assertNotIn("phí, lệ phí hoặc thời hạn", prompt)
 
-    def test_submission_method_requires_every_non_empty_table_row(self):
+    def test_balanced_context_keeps_later_sections_with_long_early_chunks(self):
+        hits = [dict(chunk_id=str(i), source_code="1.000894", section_type=section,
+                     text_content=("Dữ kiện liên quan. " * 400))
+                for i, section in enumerate(("metadata_identity", "required_documents", "procedure_step"))]
+        _, used, tokens = build_messages(
+            "Tôi muốn đăng ký kết hôn", hits, CharacterTokenizer(), num_ctx=8000,
+            num_predict=512, max_chunk_tokens=6000, balanced_context=True,
+        )
+        self.assertEqual([item["chunk_id"] for item in used], ["0", "1", "2"])
+        self.assertTrue(all(item["included_text"] for item in used))
+        self.assertLessEqual(tokens, 8000 - 512 - 256)
+
+    def test_submission_method_presentation_tracks_question_scope(self):
         for question in ("Cách thức nộp hồ sơ là gì?", "Cách thực hiện của thủ tục như thế nào?"):
             with self.subTest(question=question):
                 prompt = self.system_prompt(question)
 
-                self.assertIn("phải liệt kê đủ từng hình thức", prompt)
-                self.assertIn("các giá trị không rỗng trên cùng hàng", prompt)
+                self.assertIn("trả lời những hình thức liên quan", prompt)
+                self.assertIn("Nếu hỏi một hình thức cụ thể", prompt)
                 self.assertIn("không chỉ lặp lại tiêu đề bảng", prompt)
 
 

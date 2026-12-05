@@ -14,6 +14,7 @@ dependencies = ["pydantic>=2.10,<3", "PyYAML>=6,<7", "filelock>=3.16,<5", "typer
                 "psutil>=5.9,<8", "huggingface-hub>=0.34,<1"]
 
 [project.optional-dependencies]
+rust = ["wasmtime>=30,<60"]
 pdf = ["pymupdf4llm==1.28.2", "python-dotenv==1.2.3"]
 embedding = ["transformers==4.57.3", "numpy>=1.24,<3", "sentence-transformers>=3,<6", "torch>=2.2,<3", "tqdm>=4.66,<5"]
 vector = ["numpy>=1.24,<3", "faiss-cpu>=1.8,<2", "ijson>=3.2,<4", "tqdm>=4.66,<5"]
@@ -41,7 +42,7 @@ where = ["src"]
 include = ["vigovbot*"]
 
 [tool.setuptools.package-data]
-vigovbot = ["defaults/*.yaml", "server/static/*.html"]
+vigovbot = ["defaults/*.yaml", "server/static/*.html", "retrieval/catalog_index.wasm", "retrieval/catalog_index.rs"]
 
 [tool.ruff]
 target-version = "py310"

@@ -23,6 +23,15 @@ from vigovbot.prompts.prompt_templates import build_messages, validate_history
 from vigovbot.retrieval.retriever import extract_source_codes, fold_retrieval_text as _fold
 from vigovbot.utils.helpers import json_hash
 
+
+def _diverse_section_hits(hits, top_k):
+    """Retain the best hit, then cover distinct sections within ranked candidates."""
+    groups = {}
+    for hit in hits:
+        groups.setdefault(hit.get("section_type"), []).append(hit)
+    return [hit for row in zip_longest(*groups.values()) for hit in row if hit is not None][:top_k]
+
+
 MIXED_NOTICE = "\n\nPhần yêu cầu ngoài thủ tục hành chính nằm ngoài phạm vi hỗ trợ."
 _MENU_REJECTION = re.compile(
     r"^(?:khong phai|khong co|khong dung)(?:(?:\s+(?:may|cac|nhung))?"
@@ -157,8 +166,10 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
     started = time.perf_counter()
     history = validate_history(history)
     phobert = settings.get("routing_backend") == "phobert"
-    clarifier = Clarifier(retriever, clarification_scope, settings)
-    corpus = json_hash({"catalog": clarifier.catalog, "identity": getattr(retriever, "evaluation_identity", {})})
+    factory = getattr(retriever, "session_clarifier", None)
+    clarifier = (factory(clarification_scope, settings.get("procedure_aliases_path")) if callable(factory)
+                 else Clarifier(retriever, clarification_scope, settings))
+    corpus = clarifier.corpus_fingerprint
     provided_state = conversation_state is not None
     state_source = "client" if provided_state else "none"
     if conversation_state is None:
@@ -214,8 +225,10 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
         if progress and kind == "procedure":
             progress("procedure_menu", {"count": len(codes), "shown": codes[:5], "confirmation": confirmation})
         if kind == "procedure":
-            options = [dict(id=code, label=clarifier.procedure_labels(code)[-1],
-                            aliases=[code, *clarifier.procedure_labels(code)]) for code in codes[:5]]
+            options = []
+            for code in codes[:5]:
+                labels = clarifier.procedure_labels(code)
+                options.append(dict(id=code, label=labels[-1], aliases=[code, *labels]))
             title = ("Hệ thống nhận thấy bạn đang tìm kiếm thủ tục hành chính. "
                      "Có phải bạn muốn tìm hiểu một trong các thủ tục sau?" if confirmation else
                      "Bạn muốn hỏi thủ tục nào trong danh sách sau?")
@@ -279,6 +292,7 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
             if alternatives:
                 return menu_result("procedure", 0, alternatives,
                                    prefix="Các trường hợp khác phù hợp gồm:\n")
+    catalog_candidates = []
     if option:
         requests, route = restore_pending_requests(state), state["classification"]
         request = requests[menu["request_index"]]
@@ -424,8 +438,10 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
                 })
         selected = state.get("selected", []) if state else []
         named = clarifier.matches(question, allow_short_name=phobert)
-        discovered = [] if named else clarifier.discover(question)
-        target_candidates = named or discovered
+        discovered = [] if named else catalog_candidates
+        field_follow_up = any(d.get("type") == "selected_procedure_field_follow_up"
+                              for d in trace.get("adapter_decisions", []))
+        target_candidates = named or ([] if field_follow_up else discovered)
         switched_procedure = bool(selected and target_candidates and set(target_candidates).isdisjoint(selected))
         if switched_procedure and len(requests) == 1 and not route.get("mixed_procedures", False):
             if route["conversation"] == "FOLLOW_UP":
@@ -547,11 +563,9 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
 
     for index, request in enumerate(requests):
         if request.get("code") and not request["sections"]:
-            procedure_selection = bool(option and menu and (menu.get("kind") == "procedure" or menu.get("confirmation")))
-            if (phobert and not procedure_selection
-                    and not clarifier.is_bare_identity(request["query"], request["code"])):
+            if phobert:
                 # The checkpoint can legitimately emit no section when every
-                # probability is below its saved threshold. A specific query
+                # probability is below its saved threshold. The original query
                 # and an exact corpus identity are still sufficient to search
                 # all sections of that procedure without inventing a label.
                 continue
@@ -593,7 +607,8 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
             })
             groups = []
             for section_type in types or [None]:
-                section_hits = retriever.search(query, settings["top_k"], section_types=[section_type] if section_type else ([] if phobert else None))
+                candidate_k = settings["top_k"] * 3 if not types else settings["top_k"]
+                section_hits = retriever.search(query, candidate_k, section_types=[section_type] if section_type else ([] if phobert else None))
                 group = [h for h in section_hits if h.get("source_code") == code
                          and (section_type is None or h.get("section_type") == section_type)]
                 if not group and (section_type in LEGACY_SECTION_FALLBACK or section_type == "procedure_step"):
@@ -603,6 +618,8 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
                     group = [h for h in section_hits if h.get("source_code") == code
                              and (h.get("section_type") == legacy if legacy is not None
                                   else legacy_section_matches(section_type, h))]
+                if not types:
+                    group = _diverse_section_hits(group, settings["top_k"])
                 groups.append(group)
             ranked = list({h["chunk_id"]: h for group in zip_longest(*groups)
                            for h in group if h is not None}.values())[:settings["top_k"]]
@@ -641,15 +658,34 @@ def answer_conversation(question, retriever, tokenizer, settings, history=None, 
     if not hits:
         result.update(action="abstain", evidence_status="missing")
         return finish("Chưa tìm thấy thủ tục phù hợp hoặc tài liệu cho nội dung bạn hỏi trong dữ liệu hiện có.", "no_context")
-    generation_question = "Trả lời riêng từng yêu cầu sau, chỉ dùng bằng chứng đúng thủ tục và mục. "
-    generation_question += ("Nếu thiếu bằng chứng cho một yêu cầu, nói rõ phần thiếu. "
-                            "Chỉ trình bày mục được hỏi; không chép nhãn kỹ thuật hoặc thêm các mục không được hỏi.\n")
+    generation_question = "Trả lời các yêu cầu sau bằng bằng chứng đúng thủ tục. "
+    generation_question += (
+        "Bám sát nhu cầu trong câu hỏi: hỏi chi tiết thì trả lời tập trung; muốn được hướng dẫn "
+        "thì tổng hợp các mục liên quan thành câu trả lời hữu ích, tự nhiên. "
+        "Không coi việc chưa chọn mục là thiếu thông tin bắt buộc. "
+        "Nếu thiếu bằng chứng, nói rõ phần thiếu; chỉ hỏi thêm khi cần phân biệt trường hợp. "
+        "Không chép nhãn kỹ thuật.\n")
+    if any(not r["sections"] or any(not SECTION_INTENTS[s][1] for s in r["sections"]) for r in requests):
+        generation_question += (
+            "Với yêu cầu tổng quát, hãy giải thích cách bắt đầu thực hiện từ các bằng chứng: "
+            "tổng hợp những việc người dùng cần chuẩn bị hoặc thực hiện và thông tin hữu ích đi kèm. "
+            "Chỉ nêu tên/mã thủ tục hoặc chỉ hỏi chọn hình thức nộp chưa đáp ứng nhu cầu này. "
+            "Không suy đoán phần tài liệu chưa cung cấp; không bắt buộc một bố cục cố định.\n")
     display_queries = [re.sub(r"(?m)^Mục dữ liệu: [^\n]*\n?", "", q) for q in queries]
+    for index, request in enumerate(requests):
+        if not request["sections"] or any(not SECTION_INTENTS[s][1] for s in request["sections"]):
+            display_queries[index] += (
+                "\nMục tiêu trả lời: Tóm tắt những giấy tờ cần chuẩn bị, cách nộp và các việc cần thực hiện, "
+                "kèm thời hạn hoặc phí nếu bằng chứng có nêu. Chỉ chọn nội dung liên quan có nguồn; "
+                "đây là hướng dẫn bắt đầu, không phải yêu cầu chọn một mục hoặc chỉ tra tên/mã. "
+                "Không coi các đoạn được cung cấp là toàn bộ quy trình khi có dấu hiệu bị thiếu.")
     generation_question += "\n\n".join(display_queries)
     messages, used, tokens = build_messages(
         generation_question, hits, tokenizer, settings["num_ctx"], settings["num_predict"], settings["max_chunk_tokens"],
         structured=True, evidence_check=True, citations=settings.get("citations_enabled", False),
-        max_metadata_tokens=settings.get("max_metadata_tokens", 256))
+        max_metadata_tokens=settings.get("max_metadata_tokens", 256),
+        balanced_context=any(not r["sections"] or any(not SECTION_INTENTS[s][1] for s in r["sections"])
+                             for r in requests))
     if not used:
         result.update(action="abstain", evidence_status="missing")
         return finish("Tài liệu hiện có chưa cung cấp đủ thông tin để trả lời nội dung bạn hỏi.", "no_context")

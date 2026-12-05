@@ -16,7 +16,7 @@ from pathlib import Path
 from threading import Lock
 
 from vigovbot.retrieval.retriever import extract_source_codes, fold_retrieval_text as _fold
-from vigovbot.rag.sections import explicit_section_intents
+from vigovbot.rag.sections import SECTION_INTENTS, explicit_section_intents
 
 LABEL_MAP = {
     "phạm_vi": {"Trong phạm vi": "IN_SCOPE", "Ngoài phạm vi": "OUT_OF_SCOPE",
@@ -157,7 +157,11 @@ def classify_phobert(question, history, state, settings, clarifier):
     identity = clarifier.resolve_identity(question, allow_short_name=True)
     codes = extract_source_codes(question) or identity["codes"]
     selected = state.get("selected", []) if state else []
-    discovered = [] if codes else clarifier.discover(question)
+    # A standalone field label refers to the verified selected procedure, not
+    # vaguely matching procedure names elsewhere in the catalog.
+    field_only = (len(selected) == 1 and not codes and
+                  _fold(question).strip(" .?!:;") in {_fold(label) for label, _ in SECTION_INTENTS.values()})
+    discovered = [] if codes or field_only else clarifier.discover(question)
     target_codes = codes or discovered
     switched_procedure = bool(target_codes and selected and set(target_codes).isdisjoint(selected))
     if switched_procedure:
@@ -170,6 +174,11 @@ def classify_phobert(question, history, state, settings, clarifier):
     predictions = [prediction]
     adapter_decisions = []
     scope, flow, sections, mixed = (prediction[k] for k in ("scope", "flow", "sections", "mix"))
+    if field_only and scope == "IN_SCOPE" and not mixed:
+        adapter_decisions.append({"type": "selected_procedure_field_follow_up",
+                                  "outcome": "accepted", "predicted_flow": flow,
+                                  "source_code": selected[0]})
+        flow = "FOLLOW_UP"
     if switched_procedure:
         if flow != "NEW":
             adapter_decisions.append({

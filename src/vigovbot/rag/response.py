@@ -93,44 +93,6 @@ def _append_missing_fragment_evidence(answer, missing_fragments, used):
     return answer + ("\n\n" + "\n\n".join(additions) if additions else "")
 
 
-def _submission_table_fallback(answer, used):
-    """Return a grounded table when generation omits submission-method rows."""
-    tables = []
-    required_labels = []
-    for item in used:
-        if item.get("section_type") not in {"submission_method", "submission_deadline_fee"}:
-            continue
-        lines = item.get("included_text", "").splitlines()
-        for index, line in enumerate(lines):
-            if not line.strip().startswith("|") or index + 1 >= len(lines):
-                continue
-            separator = lines[index + 1].strip()
-            if not separator.startswith("|") or not re.fullmatch(r"[|:\-\s]+", separator):
-                continue
-            table = [line.strip(), separator]
-            for row in lines[index + 2:]:
-                if not row.strip().startswith("|"):
-                    break
-                table.append(row.strip())
-            labels = []
-            for row in table[2:]:
-                cells = [cell.strip(" *") for cell in row.strip().strip("|").split("|")]
-                if cells and cells[0] and not re.fullmatch(r"[|:\-\s]+", cells[0]):
-                    labels.append(cells[0])
-            if labels:
-                tables.append("\n".join(table))
-                required_labels.extend(labels)
-            break
-    folded_answer = " ".join(ascii_word_tokens(answer))
-    missing = [label for label in required_labels
-               if " ".join(ascii_word_tokens(label)) not in folded_answer]
-    # A specific-method question may legitimately answer only one matching row.
-    # The fallback targets the observed degeneration where no data row is present.
-    if not missing or len(missing) < len(required_labels) or not tables:
-        return answer, []
-    return "Cách thức thực hiện:\n\n" + "\n\n".join(tables), missing
-
-
 def resolve_route(question, history, tokenizer, settings, answer_fn, routing_enabled):
     route, routing_raw, routing_s, routing_tokens = None, None, 0.0, 0
     routing_attempts = 0
@@ -206,6 +168,47 @@ def resolve_route(question, history, tokenizer, settings, answer_fn, routing_ena
     return route, routing_raw, routing_s, routing_tokens, routing_attempts, fallback_reason
 
 
+def _completed_answer_prefix(text):
+    """Read only the answer string from a length-truncated JSON object."""
+    decoder = json.JSONDecoder()
+    rest = text.strip()
+    if not rest.startswith("{"):
+        return ""
+    rest = rest[1:].lstrip()
+    try:
+        while rest:
+            key, end = decoder.raw_decode(rest)
+            rest = rest[end:].lstrip()
+            if not rest.startswith(":"):
+                return ""
+            rest = rest[1:].lstrip()
+            if key == "answer":
+                try:
+                    value, _ = decoder.raw_decode(rest)
+                    return value.strip() if isinstance(value, str) else ""
+                except json.JSONDecodeError:
+                    # At most one JSON escape can be incomplete at the cutoff.
+                    for drop in range(7):
+                        try:
+                            value = json.loads((rest[:-drop] if drop else rest) + '"')
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(value, str):
+                            return ""
+                        boundaries = [m.end() for m in re.finditer(r"[.!?](?=\s|$)|\n", value)]
+                        prefix = value[:max(boundaries)].strip() if boundaries else ""
+                        return prefix if len(ascii_word_tokens(prefix)) >= 3 and not prefix.endswith(":") else ""
+                    return ""
+            _, end = decoder.raw_decode(rest)
+            rest = rest[end:].lstrip()
+            if not rest.startswith(","):
+                return ""
+            rest = rest[1:].lstrip()
+    except (ValueError, TypeError):
+        pass
+    return ""
+
+
 def generate_answer(messages, used, tokenizer, settings, answer_fn, structured, routing_enabled):
     citation_ids = [c['chunk_id'] for c in used if c.get('chunk_id')] if settings.get('citations_enabled', False) else None
     generation_settings = ({**settings, "min_new_tokens": 8,
@@ -232,9 +235,18 @@ def generate_answer(messages, used, tokenizer, settings, answer_fn, structured, 
         if available < 128:
             return None, prompt_tokens
         repaired = copy.deepcopy(base_settings)
-        repaired["num_predict"] = min(max(settings["num_predict"], 1024), available)
+        repaired["num_predict"] = min(max(settings["num_predict"] * 2, 1024), available)
         repaired["suppress_token_callback"] = True
         return repaired, prompt_tokens
+    def length_fallback(text):
+        prefix = _completed_answer_prefix(text) if used else ""
+        if not prefix:
+            raise StructuredAnswerError(generation_diagnostics)
+        generation_diagnostics["output_contract"] = "truncated_answer_prefix"
+        return (prefix + "\n\nCâu trả lời bị giới hạn độ dài nên phần trên chưa đầy đủ.",
+                raw, generation_s, "partial", "partial", generation_diagnostics,
+                [], citation_ids, "invalid_model_output" if citation_ids is not None else "disabled")
+
     if structured and raw.get("done_reason") == "length":
         generation_diagnostics["initial_finish_reason"] = "length"
         summary_messages = [dict(message) for message in messages]
@@ -248,21 +260,7 @@ def generate_answer(messages, used, tokenizer, settings, answer_fn, structured, 
         summary_settings, _ = complete_rewrite(summary_messages, generation_settings)
         if summary_settings is None:
             generation_diagnostics["summary_retry_skipped"] = "context_budget"
-            if answer and isinstance(answer, str) and answer.strip():
-                generation_diagnostics["output_contract"] = "plain_text_fallback"
-                try:
-                    (parsed_ans, action, evidence), citations = parse_generation(answer)
-                    return (parsed_ans, raw, generation_s, action, evidence, generation_diagnostics,
-                            citations, citation_ids, "valid" if citations else "disabled")
-                except Exception:
-                    clean = answer.strip()
-                    try:
-                        clean, action, evidence = citation_fallback(clean, ValueError("invalid_json"))
-                    except Exception:
-                        action, evidence = "answer", None
-                    return (clean, raw, generation_s, action, evidence, generation_diagnostics,
-                            [], citation_ids, "invalid_model_output")
-            raise StructuredAnswerError(generation_diagnostics)
+            return length_fallback(answer)
         answer, raw, summary_s = answer_fn(summary_messages, summary_settings)
         generation_s += summary_s
         generation_diagnostics["attempts"] += 1
@@ -270,7 +268,7 @@ def generate_answer(messages, used, tokenizer, settings, answer_fn, structured, 
         generation_diagnostics["repair_num_predict"] = summary_settings["num_predict"]
         if raw.get("done_reason") == "length":
             generation_diagnostics["summary_finish_reason"] = "length"
-            raise StructuredAnswerError(generation_diagnostics)
+            return length_fallback(answer)
     if structured:
         try:
             (answer, action, evidence), citations = parse_generation(answer)
@@ -345,7 +343,7 @@ def generate_answer(messages, used, tokenizer, settings, answer_fn, structured, 
                     generation_s += final_s
                     if raw.get("done_reason") == "length":
                         generation_diagnostics["final_finish_reason"] = "length"
-                        raise StructuredAnswerError(generation_diagnostics) from retry_exc
+                        return length_fallback(answer)
                     try:
                         (answer, action, evidence), citations = parse_generation(answer)
                     except ValueError as final_exc:
@@ -426,8 +424,5 @@ def generate_answer(messages, used, tokenizer, settings, answer_fn, structured, 
             else:
                 generation_diagnostics["coverage_repair"] = "skipped_context_budget"
                 action, evidence = "partial", "partial"
-    answer, missing_submission_rows = _submission_table_fallback(answer, used)
-    if missing_submission_rows:
-        generation_diagnostics["submission_table_fallback"] = missing_submission_rows
     return (answer, raw, generation_s, action, evidence, generation_diagnostics,
             citations, citation_ids, citations_status)

@@ -121,3 +121,21 @@ ràng buộc `tokenizers`, `huggingface-hub`, PEFT và sentence-transformers.
 kiểm tra defaults và cả console entrypoint `vigov`/`vigovbot` với help của
 train/eva/data/doctor. `python main.py` không argument chỉ hiện unified help;
 muốn ingestion phải gọi lệnh tường minh, ví dụ `vigov ingest`.
+
+## Chỉ mục thủ tục bằng Rust
+
+Trong môi trường Python đang chạy ViGovBot, cài thêm runtime cho module WebAssembly rồi khởi động lại web.
+
+```powershell
+.venv/Scripts/python -m pip install -e ".[rust]"
+```
+
+Module dựng chỉ mục khi tra cứu lần đầu, dùng lại theo corpus, phạm vi và cấu hình bí danh của retriever. Máy chỉ cần Wasmtime để dùng bản đã biên dịch đi kèm. Khi thiếu Wasmtime, bot dùng hàm xếp hạng Python. Encoder, FAISS và backend Ollama tiếp tục dùng cấu hình RAG đang chọn.
+
+Khi sửa mã Rust, biên dịch lại từ thư mục gốc và kiểm tra hai bộ xếp hạng.
+
+```powershell
+rustup target add wasm32-unknown-unknown
+rustc --edition 2021 --target wasm32-unknown-unknown --crate-type cdylib -C opt-level=3 -C strip=symbols -o src/vigovbot/retrieval/catalog_index.wasm src/vigovbot/retrieval/catalog_index.rs
+.venv/Scripts/python -m unittest tests.test_rust_catalog
+```
